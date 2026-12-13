@@ -776,6 +776,7 @@
     var listen = state.readText ? '<button class="btn" id="btnListen" type="button">朗读原文</button>' : "";
     var railToggle = '<button class="btn ghost rail-toggle" id="railToggle" type="button">目录</button>';
     var header = '<header class="lesson-head">' +
+      '<span class="lesson-folio" aria-hidden="true">' + itemNo(book, item) + '</span>' +
       '<p class="lesson-kicker"><span class="tag">第' + CN[id] + '册</span><span>' + lessonLabel(book, item) + '</span><span>' + esc(unitName) + '</span>' + (book.id === 4 && item.theme ? '<span class="theme">主题：' + esc(item.theme) + '</span>' : '') + '</p>' +
       '<h1>' + esc(title.en) + (title.alt ? '<span class="alt">' + esc(title.alt) + '</span>' : '') + '</h1>' +
       '<p class="zh">' + esc(title.zh) + '</p>' +

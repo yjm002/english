@@ -1,6 +1,6 @@
 _site/__pycache__/
 _site/_chrome_*/
-_site/_test_*
+_site/_*test*
 *.pyc
 .DS_Store
 _nce2_build/
