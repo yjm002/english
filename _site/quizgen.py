@@ -321,7 +321,7 @@ def make_question(book_id, n, index, sentence, word, glosses, local_pool, pool, 
     }
 
 
-def choose(questions, strict=True):
+def choose(questions, strict=True, avoid=()):
     def template(sentence, word):
         return re.sub(r"\b" + re.escape(word) + r"\b", "", sentence, count=1, flags=re.I).lower().strip()
 
@@ -337,6 +337,9 @@ def choose(questions, strict=True):
                 shape = template(sentence, cand["word"])
                 if strict and shape in templates:
                     continue
+                prompt = re.sub(r"\b" + re.escape(cand["word"]) + r"\b", "{{blank}}", sentence, count=1, flags=re.I)
+                if prompt in avoid:
+                    continue
                 result = search(i + 1, chosen + [(sentence, cand)],
                                 used | {key}, templates | {shape})
                 if result:
@@ -346,7 +349,7 @@ def choose(questions, strict=True):
     return search(0, [], set(), set())
 
 
-def build_for_item(book_id, item, pool, glossary):
+def build_for_item(book_id, item, pool, glossary, avoid_prompts=()):
     primary, fallback = item_english(book_id, item)
     glosses = dict(glossary or {})
     glosses.update(item_glosses(book_id, item))
@@ -393,14 +396,14 @@ def build_for_item(book_id, item, pool, glossary):
         options.sort(key=lambda pair: len(CONTENT_RE.findall(pair[0])) <= 1)
         if not options:
             continue
-        picked = choose(options, strict=True)
+        picked = choose(options, strict=True, avoid=avoid_prompts)
         if picked:
             if tier_index < 4:
                 chosen = picked
                 break
             last_strict = last_strict or picked
         if not relaxed:
-            relaxed = choose(options, strict=False)
+            relaxed = choose(options, strict=False, avoid=avoid_prompts)
     chosen = chosen or relaxed or last_strict
     if not chosen:
         return []
@@ -439,8 +442,10 @@ def add_quizzes(book):
     gloss_all = dict(glossary)
     gloss_all.update(local)
 
+    seen_prompts = set()
     for item in book["items"]:
-        item["quiz"] = build_for_item(book_id, item, pool, gloss_all)
+        item["quiz"] = build_for_item(book_id, item, pool, gloss_all, seen_prompts)
+        seen_prompts.update(q["prompt"] for q in item["quiz"])
         item["quizVersion"] = QUIZ_VERSION
     return book
 

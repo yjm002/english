@@ -11,6 +11,8 @@
   var THEME_KEY = "nce.unified.theme.v1";
   var QUIZ_KEY = "nce.unified.quiz.v1";
   var REVIEW_KEY = "nce.unified.review.v1";
+  var MODE_KEY = "nce.unified.quizmode.v1";
+  var OUTPUT_KEY = "nce.unified.output.v1";
   var reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   var $ = function (sel, root) { return (root || document).querySelector(sel); };
@@ -20,6 +22,8 @@
   var state = {
     done: loadDone(),
     quiz: loadQuiz(),
+    quizMode: loadQuizMode(),
+    output: loadOutput(),
     review: loadReview(),
     storageOk: storageAvailable(),
     readText: "",
@@ -138,6 +142,46 @@
 
   function lessonKey(book, item) {
     return book.id + ":" + item.n;
+  }
+
+  function loadOutput() {
+    try {
+      var d = JSON.parse(localStorage.getItem(OUTPUT_KEY) || "{}");
+      if (!d || typeof d !== "object" || Array.isArray(d)) return {};
+      var out = {};
+      Object.keys(d).forEach(function (k) {
+        var v = d[k];
+        if (v && typeof v.text === "string") out[k] = { text: v.text, updated: v.updated || "" };
+      });
+      return out;
+    } catch (e) { return {}; }
+  }
+
+  function saveOutput() {
+    if (!state.storageOk) return;
+    try { localStorage.setItem(OUTPUT_KEY, JSON.stringify(state.output)); }
+    catch (e) { state.storageOk = false; toast("无法保存输出练习，关闭页面后会丢失"); }
+  }
+
+  function loadQuizMode() {
+    try { return localStorage.getItem(MODE_KEY) === "type" ? "type" : "choice"; }
+    catch (e) { return "choice"; }
+  }
+
+  function setQuizMode(mode) {
+    state.quizMode = mode === "type" ? "type" : "choice";
+    try { localStorage.setItem(MODE_KEY, state.quizMode); } catch (e) {}
+  }
+
+  function typedMode() { return state.quizMode === "type"; }
+
+  function quizStats() {
+    var answered = 0, correct = 0;
+    Object.keys(state.quiz.attempts).forEach(function (k) {
+      var a = state.quiz.attempts[k];
+      if (a) { answered++; if (a.correct) correct++; }
+    });
+    return { answered: answered, correct: correct, pct: answered ? Math.round(correct / answered * 100) : 0 };
   }
 
   function loadQuiz() {
@@ -294,6 +338,33 @@
     return "首次 " + correct + "/" + qs.length;
   }
 
+  function modeSwitch(extra) {
+    return '<div class="quiz-mode' + (extra ? ' ' + extra : '') + '" role="group" aria-label="答题方式">' +
+      '<button class="quiz-mode-btn" type="button" data-mode="choice" aria-pressed="' + (typedMode() ? 'false' : 'true') + '">选择</button>' +
+      '<button class="quiz-mode-btn" type="button" data-mode="type" aria-pressed="' + (typedMode() ? 'true' : 'false') + '">默写</button>' +
+    '</div>';
+  }
+
+  function quizSourceHtml(prompt, answer) {
+    var parts = String(prompt || "").split("{{blank}}");
+    return esc(parts[0]) + '<b>' + esc(answer) + '</b>' + esc(parts.slice(1).join("{{blank}}"));
+  }
+
+  function sourceLine(prompt, answer) {
+    return '<span class="source-label" lang="zh-CN">原句：</span><span lang="en">' + quizSourceHtml(prompt, answer) + '</span>';
+  }
+
+  function quizInputHtml(q, a, i) {
+    return '<div class="quiz-type">' +
+      '<input class="quiz-input' + (a ? (a.correct ? " correct" : " wrong") : "") + '" type="text" lang="en"' +
+        ' autocomplete="off" autocapitalize="off" spellcheck="false"' +
+        ' value="' + esc(a ? a.choice : "") + '"' +
+        ' placeholder="首字母 ' + esc((q.mask || q.answer).charAt(0)) + ' · 共 ' + q.length + ' 个字母"' +
+        ' aria-label="第 ' + (i + 1) + ' 题答案"' + (a ? ' disabled' : '') + '>' +
+      (a ? '' : '<button class="btn js-quiz-check" type="button">核对</button>') +
+    '</div>';
+  }
+
   function quizHtml(book, item) {
     var qs = item.quiz || [];
     if (!qs.length) return "";
@@ -301,16 +372,18 @@
     var stale = rec && rec.qids && rec.qids.length && !qs.some(function (q) { return state.quiz.attempts[q.qid]; });
     var html = '<details class="quiz-box">' +
       '<summary><span class="quiz-label">读后自查</span>' +
-        '<span class="quiz-meta">' + qs.length + ' 题 · 开卷</span>' +
+        '<span class="quiz-meta">' + qs.length + ' 题 · ' + (typedMode() ? '默写' : '选择') + '</span>' +
         '<span class="quiz-score js-quiz-score">' + (stale ? "题目已更新" : quizScore(book, item)) + '</span>' +
       '</summary><div class="quiz-body">' +
         (state.storageOk ? '' : '<p class="quiz-warn">本浏览器无法保存小测记录，关闭页面后会丢失。</p>') +
-        '<p class="quiz-note">答案就在上面的原文里。先读一遍，再按原文用词凭记忆选；这不是语法填空，答错的题会进入今日复习。</p>';
+        '<p class="quiz-note">先读一遍原文，再遮住它，用“选择”或“默写”凭记忆作答；答错的题会进入今日复习。</p>' +
+        '<div class="quiz-tools">' + modeSwitch("") +
+          '<button class="quiz-hide-prose" type="button" aria-pressed="false">遮住原文</button>' +
+        '</div>';
     if (stale) html += '<p class="quiz-warn">题目已更新，旧记录不再对应。可以点“重做本课”重新开始。</p>';
     qs.forEach(function (q, i) {
       var a = state.quiz.attempts[q.qid];
-      html += '<div class="quiz-q" data-qid="' + esc(q.qid) + '">' +
-        '<p class="quiz-prompt" lang="en">' + quizPrompt(q, !!a) + '</p>' +
+      var options = typedMode() ? quizInputHtml(q, a, i) :
         '<div class="quiz-options" role="group" aria-label="第 ' + (i + 1) + ' 题选项">' +
           q.options.map(function (opt) {
             var cls = "quiz-opt";
@@ -319,9 +392,12 @@
             return '<button class="' + cls + '" type="button" data-v="' + esc(opt) + '" lang="en"' +
               (a ? ' aria-disabled="true"' : '') + '>' + esc(opt) + '</button>';
           }).join("") +
-        '</div>' +
+        '</div>';
+      html += '<div class="quiz-q" data-qid="' + esc(q.qid) + '">' +
+        '<p class="quiz-prompt" lang="en">' + quizPrompt(q, !!a) + '</p>' + options +
         '<p class="quiz-feedback' + (a ? (a.correct ? " ok" : " bad") : "") + '" role="status">' +
           (a ? esc(quizFeedback(q, a.choice, a.correct)) : "") + '</p>' +
+        '<p class="quiz-source"' + (a ? '' : ' hidden') + '>' + (a ? sourceLine(q.prompt, q.answer) : '') + '</p>' +
         '<p class="quiz-gloss"' + (a && q.gloss ? '' : ' hidden') + '>' + esc(q.gloss || "") + '</p>' +
       '</div>';
     });
@@ -334,12 +410,28 @@
     if (!qid || state.quiz.attempts[qid]) return;
     var q = (item.quiz || []).find(function (x) { return x.qid === qid; });
     if (!q) return;
-    var chosen = btn.getAttribute("data-v") || "";
+    finishQuiz(book, item, q, card, btn.getAttribute("data-v") || "");
+  }
+
+  function submitQuizTyped(book, item, card) {
+    if (!card) return;
+    var qid = card.getAttribute("data-qid");
+    if (!qid || state.quiz.attempts[qid]) return;
+    var q = (item.quiz || []).find(function (x) { return x.qid === qid; });
+    var input = $(".quiz-input", card);
+    if (!q || !input) return;
+    var chosen = input.value.trim().replace(/\s+/g, " ");
+    if (!chosen) { input.focus(); return; }
+    finishQuiz(book, item, q, card, chosen);
+  }
+
+  function finishQuiz(book, item, q, card, chosen) {
+    if (state.quiz.attempts[q.qid]) return;
     var ok = chosen.toLowerCase() === q.answer.toLowerCase();
-    state.quiz.attempts[qid] = { choice: chosen, correct: ok, at: todayStr() };
+    state.quiz.attempts[q.qid] = { choice: chosen, correct: ok, at: todayStr() };
     var key = lessonKey(book, item);
     var rec = state.quiz.lessons[key] || { qids: [], score: 0, total: item.quiz.length, updated: "" };
-    if (rec.qids.indexOf(qid) === -1) rec.qids.push(qid);
+    if (rec.qids.indexOf(q.qid) === -1) rec.qids.push(q.qid);
     rec.score = (item.quiz || []).filter(function (x) {
       var a = state.quiz.attempts[x.qid];
       return a && a.correct;
@@ -349,11 +441,23 @@
     state.quiz.lessons[key] = rec;
     saveQuiz();
 
-    $$(".quiz-opt", card).forEach(function (b) {
-      b.setAttribute("aria-disabled", "true");
-      if (b.getAttribute("data-v").toLowerCase() === q.answer.toLowerCase()) b.classList.add("correct");
-    });
-    if (!ok) btn.classList.add("wrong");
+    if (typedMode()) {
+      var input = $(".quiz-input", card);
+      if (input) {
+        input.disabled = true;
+        input.classList.add(ok ? "correct" : "wrong");
+        if (!ok) input.setAttribute("aria-invalid", "true");
+      }
+      var check = $(".js-quiz-check", card);
+      if (check) check.hidden = true;
+    } else {
+      $$(".quiz-opt", card).forEach(function (b) {
+        b.setAttribute("aria-disabled", "true");
+        var v = (b.getAttribute("data-v") || "").toLowerCase();
+        if (v === q.answer.toLowerCase()) b.classList.add("correct");
+        else if (v === chosen.toLowerCase()) b.classList.add("wrong");
+      });
+    }
     var blank = $(".quiz-blank", card);
     if (blank) blank.textContent = q.mask;
     var fb = $(".quiz-feedback", card);
@@ -361,6 +465,8 @@
       fb.className = "quiz-feedback " + (ok ? "ok" : "bad");
       fb.textContent = quizFeedback(q, chosen, ok);
     }
+    var src = $(".quiz-source", card);
+    if (src) { src.hidden = false; src.innerHTML = sourceLine(q.prompt, q.answer); }
     var gloss = $(".quiz-gloss", card);
     if (gloss && q.gloss) { gloss.hidden = false; gloss.textContent = q.gloss; }
     var score = $(".js-quiz-score");
@@ -390,10 +496,40 @@
     var box = $(".quiz-box");
     if (!box) return;
     box.addEventListener("click", function (e) {
+      var hideProse = e.target.closest(".quiz-hide-prose");
+      if (hideProse) {
+        var prose = $(".prose");
+        if (prose) {
+          var hidden = prose.classList.toggle("is-hidden");
+          hideProse.setAttribute("aria-pressed", hidden ? "true" : "false");
+          hideProse.textContent = hidden ? "显示原文" : "遮住原文";
+        }
+        return;
+      }
+      var mode = e.target.closest(".quiz-mode-btn");
+      if (mode) {
+        var y = window.scrollY;
+        setQuizMode(mode.getAttribute("data-mode"));
+        renderLesson(book.id, item.n);
+        var nextBox = $(".quiz-box");
+        if (nextBox) nextBox.open = true;
+        window.scrollTo(0, y);
+        var nextMode = $('.quiz-box .quiz-mode-btn[data-mode="' + state.quizMode + '"]');
+        if (nextMode) nextMode.focus();
+        return;
+      }
+      var check = e.target.closest(".js-quiz-check");
+      if (check) { submitQuizTyped(book, item, check.closest(".quiz-q")); return; }
       var opt = e.target.closest(".quiz-opt");
       if (opt && box.contains(opt)) { answerQuiz(book, item, opt); return; }
       var reset = e.target.closest(".js-quiz-reset");
       if (reset) resetQuiz(book, item);
+    });
+    box.addEventListener("keydown", function (e) {
+      if (e.key === "Enter" && e.target.classList.contains("quiz-input")) {
+        e.preventDefault();
+        submitQuizTyped(book, item, e.target.closest(".quiz-q"));
+      }
     });
   }
 
@@ -401,28 +537,43 @@
     var link = '#/book/' + it.book + '/lesson/' + it.n;
     var badge = it.lapses >= 4 ? '<span class="review-badge leech">易错</span>' : '';
     var meta = '第' + CN[it.book] + '册 · ' + esc(it.lesson) + (it.title ? ' · ' + esc(it.title) : '');
-    return '<article class="review-card" data-qid="' + esc(it.qid) + '">' +
-      '<p class="review-meta"><span>' + meta + '</span>' + badge +
-        '<span class="review-progress">连对 ' + (it.box || 0) + '/5</span></p>' +
-      '<p class="review-prompt" lang="en">' + quizPrompt(it, false) + '</p>' +
+    var control = typedMode() ?
+      '<div class="quiz-type review-type">' +
+        '<input class="quiz-input review-input" type="text" lang="en" autocomplete="off" autocapitalize="off" spellcheck="false"' +
+          ' placeholder="首字母 ' + esc((it.mask || it.answer).charAt(0)) + ' · 共 ' + it.length + ' 个字母"' +
+          ' aria-label="复习答案">' +
+        '<button class="btn js-review-check" type="button">核对</button>' +
+      '</div>' :
       '<div class="review-options" role="group" aria-label="复习题选项">' +
         it.options.map(function (opt) {
           return '<button class="review-opt" type="button" data-v="' + esc(opt) + '" lang="en">' + esc(opt) + '</button>';
         }).join("") +
-      '</div>' +
+      '</div>';
+    return '<article class="review-card" data-qid="' + esc(it.qid) + '">' +
+      '<p class="review-meta"><span>' + meta + '</span>' + badge +
+        '<span class="review-progress">连对 ' + (it.box || 0) + '/5</span></p>' +
+      '<p class="review-prompt" lang="en">' + quizPrompt(it, false) + '</p>' +
+      control +
       '<p class="review-feedback" role="status"></p>' +
+      '<p class="review-source" hidden></p>' +
       '<p class="review-gloss" hidden>' + esc(it.gloss || "") + '</p>' +
       '<div class="review-actions"><a href="' + link + '">回原文核对</a>' +
         '<button class="js-review-drop" type="button">不再复习</button></div>' +
     '</article>';
   }
 
-  function answerReview(btn) {
-    var card = btn.closest(".review-card"), qid = card && card.getAttribute("data-qid");
+  function answerReview(card, chosen) {
+    if (!card) return;
+    var qid = card.getAttribute("data-qid");
     var it = qid && state.review.items[qid];
     var today = todayStr();
     if (!it || it.answeredOn === today) return;
-    var chosen = btn.getAttribute("data-v") || "";
+    chosen = String(chosen || "").trim().replace(/\s+/g, " ");
+    if (!chosen) {
+      var empty = $(".review-input", card);
+      if (empty) empty.focus();
+      return;
+    }
     var ok = chosen.toLowerCase() === it.answer.toLowerCase();
     it.answeredOn = today;
     it.updated = today;
@@ -437,11 +588,23 @@
     }
     saveReview();
 
-    $$(".review-opt", card).forEach(function (b) {
-      b.setAttribute("aria-disabled", "true");
-      if (b.getAttribute("data-v").toLowerCase() === it.answer.toLowerCase()) b.classList.add("correct");
-    });
-    if (!ok) btn.classList.add("wrong");
+    if (typedMode()) {
+      var input = $(".review-input", card);
+      if (input) {
+        input.disabled = true;
+        input.classList.add(ok ? "correct" : "wrong");
+        if (!ok) input.setAttribute("aria-invalid", "true");
+      }
+      var check = $(".js-review-check", card);
+      if (check) check.hidden = true;
+    } else {
+      $$(".review-opt", card).forEach(function (b) {
+        b.setAttribute("aria-disabled", "true");
+        var v = (b.getAttribute("data-v") || "").toLowerCase();
+        if (v === it.answer.toLowerCase()) b.classList.add("correct");
+        else if (v === chosen.toLowerCase()) b.classList.add("wrong");
+      });
+    }
     var blank = $(".quiz-blank", card);
     if (blank) blank.textContent = it.mask;
     var fb = $(".review-feedback", card);
@@ -452,6 +615,8 @@
         : "答错了。正确答案是 " + it.answer + "（首字母 " + (it.mask || it.answer).charAt(0) +
           "）。" + (it.leech ? "这题已错 4 次，先记住答案，明天再见。" : "明天再复习。");
     }
+    var src = $(".review-source", card);
+    if (src) { src.hidden = false; src.innerHTML = sourceLine(it.prompt, it.answer); }
     var gloss = $(".review-gloss", card);
     if (gloss && it.gloss) { gloss.hidden = false; gloss.textContent = it.gloss; }
     var progress = $(".review-progress", card);
@@ -483,9 +648,10 @@
     var head = '<header class="review-head">' +
       '<p class="review-kicker">错题回炉</p>' +
       '<h1 id="reviewTitle" tabindex="-1">今日复习</h1>' +
-      '<p class="review-lead">' + (due.length ? "先凭记忆选，再回原文核对。答对后按 1、3、7、16、35 天再出现。" : "今天没有待复习。") + '</p>' +
+      '<p class="review-lead">' + (due.length ? (typedMode() ? "先凭记忆写下答案" : "先凭记忆选择") + "，再回原文核对。答对后按 1、3、7、16、35 天再出现。" : "今天没有待复习。") + '</p>' +
       '<div class="review-stats"><span><b>' + due.length + '</b> 今日待做</span><span><b>' + total + '</b> 在复习队列</span>' +
         (next ? '<span>下次 <b>' + esc(formatDate(next)) + '</b></span>' : '') + '</div>' +
+      modeSwitch("review-mode") +
     '</header>';
 
     if (!total) {
@@ -511,10 +677,33 @@
 
     var list = $("#reviewList");
     if (list) list.addEventListener("click", function (e) {
+      var check = e.target.closest(".js-review-check");
+      if (check) {
+        var card = check.closest(".review-card");
+        var input = $(".review-input", card);
+        if (input) answerReview(card, input.value);
+        return;
+      }
       var opt = e.target.closest(".review-opt");
-      if (opt) { answerReview(opt); return; }
+      if (opt) { answerReview(opt.closest(".review-card"), opt.getAttribute("data-v") || ""); return; }
       var drop = e.target.closest(".js-review-drop");
       if (drop) dropReview(drop);
+    });
+    if (list) list.addEventListener("keydown", function (e) {
+      if (e.key === "Enter" && e.target.classList.contains("review-input")) {
+        e.preventDefault();
+        answerReview(e.target.closest(".review-card"), e.target.value);
+      }
+    });
+    $$(".review-mode .quiz-mode-btn").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var y = window.scrollY;
+        setQuizMode(btn.getAttribute("data-mode"));
+        renderReview();
+        window.scrollTo(0, y);
+        var active = $('.review-mode .quiz-mode-btn[data-mode="' + state.quizMode + '"]');
+        if (active) active.focus();
+      });
     });
     var more = $(".js-review-more");
     if (more) more.addEventListener("click", function () {
@@ -681,12 +870,22 @@
         '</a>';
     }).join("");
 
+    var doneTotal = BOOKS.reduce(function (sum, b) { return sum + doneCount(b); }, 0);
+    var stats = quizStats();
+    var statHtml = '<section class="home-stats" aria-label="学习概览">' +
+      '<div><b>' + doneTotal + '</b><span>已学篇目 / 276</span></div>' +
+      '<div><b>' + (stats.answered ? stats.pct + '%' : '—') + '</b><span>小测正确率' +
+        (stats.answered ? '（' + stats.answered + ' 题）' : '') + '</span></div>' +
+      '<div><b>' + dueCount() + '</b><span>今日待复习</span></div>' +
+    '</section>';
+
     $("#view").innerHTML = '<div class="home">' +
       '<section class="home-intro">' +
         '<h1>新概念英语<span>四卷</span></h1>' +
-        '<p>第一册到第四册，276 篇精读、348 课。原文、参考译文、生词、句型、注释与速查，全在同一个阅读台。选一卷开始，进度会自动记下。</p>' +
+        '<p>第一册到第四册，276 篇精读、348 课。读原文、学句型、做默写、写输出；进度、正确率与今日复习自动记下。</p>' +
       '</section>' +
       '<section class="shelf" aria-label="四册目录">' + shelf + '</section>' +
+      statHtml +
       '<div class="home-foot"><p>' + continueHtml + '<span class="home-foot-sep">·</span>' + reviewLink("home-review-link") + '</p><div class="total-bars"><i class="f1"></i><i class="f2"></i><i class="f3"></i><i class="f4"></i><span>总进度 ' + BOOKS.reduce(function (sum, b) { return sum + doneCount(b); }, 0) + ' / 276 篇</span></div></div>' +
     '</div>';
   }
@@ -760,6 +959,20 @@
 
   /* ---------- lesson ---------- */
 
+  function studyGuide(book, item) {
+    var focus = itemFocus(book, item);
+    return '<details class="study-guide">' +
+      '<summary>怎么学这一课<span>约 15 分钟</span></summary>' +
+      '<ol>' +
+        '<li><b>读</b><span>先通读原文和译文，不逐词查，抓住大意。</span><em>5 分钟</em></li>' +
+        '<li><b>学</b><span>再看生词、句型与' + (book.id === 3 ? '批注' : '注释') +
+          (focus ? '，把「' + esc(focus) + '」用熟' : '') + '。</span><em>5 分钟</em></li>' +
+        '<li><b>测</b><span>先凭记忆用“默写”做 3 题；答错会自动进入今日复习。</span><em>5 分钟</em></li>' +
+      '</ol>' +
+      '<button class="btn js-start-typed" type="button">从默写开始</button>' +
+    '</details>';
+  }
+
   function renderLesson(id, n) {
     var book = bookById(id);
     var item = book && itemByN(book, n);
@@ -798,10 +1011,10 @@
 
     var notes = book.id === 3 ? notesHtml(item.n) : "";
     $("#view").innerHTML = '<div class="layout">' + renderRail(book, item.n) +
-      '<article class="lesson-wrap book-' + id + '">' + header +
+      '<article class="lesson-wrap book-' + id + '">' + header + studyGuide(book, item) +
         '<div class="prose">' + lessonBody(book, item) + '</div>' +
         quizHtml(book, item) +
-        notes + pager +
+        notes + (book.id === 3 ? "" : outputHtml(book, item)) + pager +
       '</article></div>';
 
     bindLesson(book, item);
@@ -943,6 +1156,45 @@
 
   /* ---------- book 3 notes ---------- */
 
+  function outputPrompt(book, item) {
+    if (book.id === 1) return "用本课学到的句型写 3 句对话或短文，至少用上 2 个本课生词。";
+    if (book.id === 2) return "用本课 2 个句型复述故事，60–80 词，尽量不用中文。";
+    return "用一句话概括本课主旨，再仿写一个本课难句。";
+  }
+
+  function outputHtml(book, item) {
+    var key = lessonKey(book, item);
+    var saved = (state.output[key] || {}).text || "";
+    var focus = itemFocus(book, item);
+    return '<details class="notes-box output-box"><summary>输出练习</summary>' +
+      '<p class="output-task">' + esc(outputPrompt(book, item)) +
+        (focus ? ' <b>本课重点：' + esc(focus) + '</b>' : '') + '</p>' +
+      '<label class="note-field"><span>写在这里（只保存在本机）</span>' +
+        '<textarea id="outputBox" rows="6">' + esc(saved) + '</textarea></label>' +
+      '<span class="note-count" id="outputCount"></span>' +
+      '<p class="output-check">自查：① 用上本课至少一个句型　② 没有中文　③ 写完后对照原文，改一处用词。</p>' +
+    '</details>';
+  }
+
+  function bindOutput(book, item) {
+    var box = $("#outputBox");
+    if (!box) return;
+    var count = $("#outputCount");
+    function updateCount() {
+      var words = box.value.trim() ? box.value.trim().split(/\s+/).length : 0;
+      count.textContent = words + " 词";
+    }
+    box.addEventListener("input", function () {
+      updateCount();
+      clearTimeout(state.noteTimer);
+      state.noteTimer = setTimeout(function () {
+        state.output[lessonKey(book, item)] = { text: box.value, updated: todayStr() };
+        saveOutput();
+      }, 400);
+    });
+    updateCount();
+  }
+
   function notesHtml(n) {
     var note = "", summary = "";
     try { note = localStorage.getItem("nce3.note." + n) || ""; } catch (e) {}
@@ -986,8 +1238,21 @@
     if (toggle) toggle.addEventListener("click", function () { document.body.classList.toggle("rail-open"); });
     var close = $("#railClose");
     if (close) close.addEventListener("click", function () { document.body.classList.remove("rail-open"); });
+    var startTyped = $(".js-start-typed");
+    if (startTyped) startTyped.addEventListener("click", function () {
+      setQuizMode("type");
+      renderLesson(book.id, item.n);
+      var box = $(".quiz-box");
+      if (box) {
+        box.open = true;
+        box.scrollIntoView({ block: "start" });
+        var input = $(".quiz-input", box);
+        if (input) input.focus();
+      }
+    });
     bindQuiz(book, item);
     if (book.id === 3) bindNotes(item.n);
+    else bindOutput(book, item);
   }
 
   function speak(text) {
