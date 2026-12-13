@@ -9,7 +9,7 @@ import html
 import random
 import re
 
-QUIZ_VERSION = 1
+QUIZ_VERSION = 2
 
 STOP = set("""
 a an the and or but if because so as than that this these those there here
@@ -73,8 +73,7 @@ def item_english(book_id, item):
     primary, fallback = [], []
     if book_id == 1:
         primary = paragraphs(item.get("textHtml", ""), '<div class="lt-en">')
-        fallback = [strip_speaker(clean(x)) for x in (item.get("tape") or [])]
-        fallback += [strip_speaker(clean(w.get("en", ""))) for w in (item.get("worked") or []) if w.get("en")]
+        fallback = [strip_speaker(clean(w.get("en", ""))) for w in (item.get("worked") or []) if w.get("en")]
     elif book_id == 2:
         primary = paragraphs(item.get("html", ""), '<div class="passage-en">')
         q = re.search(r'<p class="passage-q">(.*?)</p>', item.get("html", ""), re.S)
@@ -90,9 +89,17 @@ def item_english(book_id, item):
         fallback += [clean(w.get("sent", "")) for w in (item.get("sections", {}).get("worked", {}).get("items") or [])]
 
     def keep(lines):
-        out, seen = [], set()
+        merged = []
         for line in lines:
             line = strip_speaker(clean(line))
+            if merged and re.search(r"(?:\b[A-Z]\.\s*)+$", merged[-1]):
+                merged[-1] += " " + line
+            elif line:
+                merged.append(line)
+        out, seen = [], set()
+        for line in merged:
+            line = strip_speaker(clean(line))
+            line = re.sub(r"(?<=[A-Za-z]):(?=[A-Za-z])", " ", line)
             line = re.sub(r"\s+([,.;:!?])", r"\1", line)
             if not line or CJK_RE.search(line):
                 continue
@@ -109,12 +116,15 @@ def split_sentences(text):
     text = clean(text)
     for abbr in ABBR:
         text = text.replace(abbr, abbr.replace(".", "<DOT>"))
+    text = re.sub(r"(?<![A-Za-z])([A-HJ-Z])\.", r"\1<DOT>", text)
+    text = re.sub(r"\s+/\s+", " ", text)
     text = text.replace(" . . . ", " ... ").replace("…", "...")
     parts = re.split(r'(?<=[.!?])["\']?\s+(?=[A-Z"“])', text)
     out = []
     for part in parts:
         part = part.replace("<DOT>", ".").strip()
         part = re.sub(r"\s+", " ", part)
+        part = re.sub(r'^(["\']?)([a-z])', lambda m: m.group(1) + m.group(2).upper(), part)
         if not part or CJK_RE.search(part):
             continue
         words = CONTENT_RE.findall(part)
@@ -136,7 +146,16 @@ def base_forms(word):
         forms.add(w[:-1])
     if w.endswith("ing") and len(w) > 5:
         forms.add(w[:-3] + "e")
+    if w.endswith("ing") and len(w) > 5 and w[-4] == w[-5]:
+        forms.add(w[:-4])
+    if w.endswith("ed") and len(w) > 4 and w[-3] == w[-4]:
+        forms.add(w[:-3])
     return forms
+
+
+def pos_of(gloss):
+    match = re.match(r"\s*(?:\[[^\]]*\]\s*)?([a-z]{1,3})\.", gloss or "")
+    return match.group(1) if match else ""
 
 
 def word_count(sentence, word):
@@ -210,9 +229,7 @@ def match_gloss(word, glosses):
     for form in sorted(base_forms(low), key=len, reverse=True):
         if form in glosses:
             return glosses[form]
-    for key in sorted(glosses, key=len, reverse=True):
-        if len(key) >= 4 and (low.startswith(key) or key.startswith(low)):
-            return glosses[key]
+    # No prefix fallback: "fire" must not inherit the gloss of "fireman".
     return ""
 
 
@@ -244,7 +261,7 @@ def candidate_words(sentence, glosses, allow_initial=False, allow_blacklist=Fals
     return found
 
 
-def make_question(book_id, n, index, sentence, word, glosses, local_pool, pool, seed):
+def make_question(book_id, n, index, sentence, word, glosses, local_pool, pool, seed, blocked=()):
     answer = word["word"]
     pattern = re.compile(r"\b" + re.escape(answer) + r"\b", re.I)
     prompt = pattern.sub("{{blank}}", sentence, count=1)
@@ -262,7 +279,7 @@ def make_question(book_id, n, index, sentence, word, glosses, local_pool, pool, 
                 low = candidate.lower()
                 if len(candidate) < 4 or len(candidate) > 13 or not candidate.isalpha() or "'" in candidate or "-" in candidate:
                     continue
-                if low in STOP or low in BLACKLIST or low in used:
+                if low in STOP or low in BLACKLIST or low in used or low in blocked:
                     continue
                 if candidate[0].isupper() and not answer[0].isupper():
                     continue
@@ -274,6 +291,11 @@ def make_question(book_id, n, index, sentence, word, glosses, local_pool, pool, 
                     continue
                 choices.append(candidate)
             choices = sorted(set(choices), key=lambda x: (abs(len(x) - len(answer)), x.lower()))
+            answer_pos = pos_of(word.get("gloss", ""))
+            if answer_pos:
+                same = [c for c in choices if pos_of(glosses.get(c.lower(), "")) == answer_pos]
+                if len(same) >= 3:
+                    choices = same
             if len(choices) >= 3:
                 picked = rng.sample(choices, 3)
                 break
@@ -286,9 +308,10 @@ def make_question(book_id, n, index, sentence, word, glosses, local_pool, pool, 
         picked = [x[0].upper() + x[1:] for x in picked]
     options = [answer] + picked
     rng.shuffle(options)
-    digest = hashlib.sha1((str(book_id) + "|" + str(n) + "|" + prompt + "|" + answer).encode("utf-8")).hexdigest()[:10]
+    digest = hashlib.sha1((str(book_id) + "|" + str(n) + "|" + prompt + "|" + answer + "|"
+                           + "|".join(sorted(options))).encode("utf-8")).hexdigest()[:10]
     return {
-        "qid": "v1-" + str(book_id) + "-" + str(n) + "-" + digest,
+        "qid": "v" + str(QUIZ_VERSION) + "-" + str(book_id) + "-" + str(n) + "-" + digest,
         "prompt": prompt,
         "answer": answer,
         "options": options,
@@ -382,11 +405,12 @@ def build_for_item(book_id, item, pool, glossary):
     if not chosen:
         return []
 
+    item_words = set(item_glosses(book_id, item))
     out = []
     for index, (sentence, cand) in enumerate(chosen):
         question = make_question(book_id, item["n"], index, sentence, cand, glosses,
-                                 sorted(glosses), pool,
-                                 seed=book_id * 100000 + item["n"] * 100 + index)
+                                 [], pool,
+                                 seed=book_id * 100000 + item["n"] * 100 + index, blocked=item_words)
         if question:
             out.append(question)
     return out
@@ -412,16 +436,24 @@ def add_quizzes(book):
                 if 4 <= len(token) <= 13 and "'" not in token and "-" not in token and low not in STOP:
                     extra.add(token)
     pool = sorted(set(local) | set(glossary) | extra)
+    gloss_all = dict(glossary)
+    gloss_all.update(local)
 
     for item in book["items"]:
-        item["quiz"] = build_for_item(book_id, item, pool, glossary)
+        item["quiz"] = build_for_item(book_id, item, pool, gloss_all)
         item["quizVersion"] = QUIZ_VERSION
     return book
 
 
 if __name__ == "__main__":
     import json
+    import sys
     from pathlib import Path
+
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except AttributeError:
+        pass
 
     root = Path(__file__).resolve().parent
     data = {}

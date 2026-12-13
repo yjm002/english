@@ -683,9 +683,8 @@
 
     $("#view").innerHTML = '<div class="home">' +
       '<section class="home-intro">' +
-        '<h1>四册，348 课。<br>从一声 <em>Excuse me</em><br>到 <em>Fluency in English</em>。</h1>' +
-        '<p>第一册到第四册的原文、参考译文、生词、句型、注释与速查，全部收在同一个阅读台。选一卷开始，进度会自动记下。' +
-        '<span>276 篇精读　348 课　四册合订</span></p>' +
+        '<h1>新概念英语<span>四卷</span></h1>' +
+        '<p>第一册到第四册，276 篇精读、348 课。原文、参考译文、生词、句型、注释与速查，全在同一个阅读台。选一卷开始，进度会自动记下。</p>' +
       '</section>' +
       '<section class="shelf" aria-label="四册目录">' + shelf + '</section>' +
       '<div class="home-foot"><p>' + continueHtml + '<span class="home-foot-sep">·</span>' + reviewLink("home-review-link") + '</p><div class="total-bars"><i class="f1"></i><i class="f2"></i><i class="f3"></i><i class="f4"></i><span>总进度 ' + BOOKS.reduce(function (sum, b) { return sum + doneCount(b); }, 0) + ' / 276 篇</span></div></div>' +

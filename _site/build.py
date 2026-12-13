@@ -246,6 +246,9 @@ def main():
     for chapter in chapters:
         match = re.search(r'<div class="lt-en">(.*?)</div>', chapter.get("textHtml", ""), re.S)
         chapter["readText"] = strip_tags(match.group(1)) if match else ""
+        for key in ("textHtml", "textPlain", "readText"):
+            if chapter.get(key):
+                chapter[key] = re.sub(r"(?<=[A-Za-z]):(?=[A-Za-z])", " ", chapter[key])
 
     for lesson in b2["lessons"]:
         match = re.search(r'<div class="passage-en">(.*?)</div>', lesson["html"], re.S)
