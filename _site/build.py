@@ -14,13 +14,13 @@ DATA_DIR = SITE / "data"
 OUT = ROOT / "新概念英语-四卷.html"
 
 META = {
-    1: {"en": "First Things First", "zh": "英语初阶", "color": "#2f6f62",
+    1: {"en": "First Things First", "zh": "英语初阶", "color": "#1f4e8c",
         "count": "144 课，72 章精读", "note": "从一声 Excuse me 开始：指认、称呼、存在、进行，直到从句与被动。"},
-    2: {"en": "Practice and Progress", "zh": "实践与进步", "color": "#2c5f9e",
+    2: {"en": "Practice and Progress", "zh": "实践与进步", "color": "#a83a2a",
         "count": "96 课，4 个单元", "note": "把语法放进故事：叙事时态、从句、条件句与被动语态。"},
-    3: {"en": "Developing Skills", "zh": "培养技能", "color": "#8a6a2f",
+    3: {"en": "Developing Skills", "zh": "培养技能", "color": "#8a6210",
         "count": "60 课，3 个单元", "note": "从读懂到写对：长句、论证、倒装与书面语衔接。"},
-    4: {"en": "Fluency in English", "zh": "流利英语", "color": "#7a3e52",
+    4: {"en": "Fluency in English", "zh": "流利英语", "color": "#2c6149",
         "count": "48 课，6 个单元", "note": "拆长句，读思想：原文、注释、译文与难句结构。"},
 }
 

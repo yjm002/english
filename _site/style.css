@@ -120,6 +120,10 @@ img{max-width:100%}
   letter-spacing:.16em;color:var(--ink-2);
 }
 .home-intro p{margin:0;max-width:42ch;color:var(--ink-2);font-size:16px;line-height:1.85}
+.home-stats{display:flex;flex-wrap:wrap;gap:10px 42px;margin:0 0 26px;padding:14px 0;border-top:1px solid var(--rule);border-bottom:1px solid var(--rule)}
+.home-stats div{display:flex;align-items:baseline;gap:8px}
+.home-stats b{font-size:22px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--ink)}
+.home-stats span{font-size:12px;color:var(--muted)}
 
 .shelf{display:flex;gap:10px;align-items:stretch}
 .volume{
