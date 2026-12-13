@@ -1,0 +1,15 @@
+_site/__pycache__/
+_site/_chrome_*/
+_site/_test_*
+*.pyc
+.DS_Store
+_nce2_build/
+_nce4_build/
+新概念英语 第三册.md
+新概念英语第二册.md
+新概念英语（第一册.md
+新概念英语（第四册.md
+新概念英语第一册-学习站.html
+新概念英语第二册-学习站.html
+新概念英语第三册-批注版.html
+新概念英语第四册-学习站.html
